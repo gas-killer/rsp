@@ -3,7 +3,7 @@
 use alloy_primitives::{keccak256, map::HashMap, Address, B256, U256};
 use alloy_rlp::Decodable;
 use alloy_rpc_types::EIP1186AccountProofResponse;
-use reth_trie::{AccountProof, HashedPostState, HashedStorage, TrieAccount};
+use reth_trie::{AccountProof, HashedPostState, TrieAccount};
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "execution-witness")]
@@ -105,7 +105,7 @@ impl EthereumState {
                         .storages
                         .get(hashed_address)
                         .cloned()
-                        .unwrap_or_else(|| HashedStorage::new(false));
+                        .unwrap_or_default();
                     let storage_root = {
                         let storage_trie =
                             self.storage_tries.entry(*hashed_address).or_insert_with(|| {
@@ -114,10 +114,6 @@ impl EthereumState {
                                     hashed_address,
                                 ))
                             });
-
-                        if state_storage.wiped {
-                            storage_trie.clear();
-                        }
 
                         for (key, value) in state_storage.storage.iter() {
                             let key = key.as_slice();
@@ -355,10 +351,6 @@ impl ArenaTries<'_> {
                     .storage_tries
                     .entry(*hashed_address)
                     .or_insert_with(|| arena::Mpt::new(self.bump));
-                if ss.wiped {
-                    *storage_trie = arena::Mpt::new(self.bump);
-                }
-
                 slot_inserts.clear();
                 slot_deletes.clear();
                 for (k, v) in ss.storage.iter() {
@@ -728,7 +720,7 @@ mod arena_integration_tests {
 mod update_tests {
     use alloy_primitives::{keccak256, B256, U256};
     use reth_primitives_traits::Account;
-    use reth_trie::{HashedPostState, HashedStorage, TrieAccount, EMPTY_ROOT_HASH};
+    use reth_trie::{HashedPostState, TrieAccount, EMPTY_ROOT_HASH};
 
     use super::*;
 
