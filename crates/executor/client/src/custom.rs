@@ -48,7 +48,8 @@ impl EvmFactory for CustomEvmFactory {
 
     type Tx = TxEnv;
 
-    type Error<DBError: std::error::Error + Send + Sync + 'static> = EVMError<DBError>;
+    type Error<DBError: std::error::Error + Send + Sync + revm::context::DBErrorMarker + 'static> =
+        EVMError<DBError>;
 
     type HaltReason = HaltReason;
 

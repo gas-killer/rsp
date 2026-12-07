@@ -99,8 +99,16 @@ where
             }
         });
 
-        let execution_output =
-            profile_report!(BLOCK_EXECUTION, { block_executor.execute(&block) })?;
+        // `execute` would consume the executor before the block access list could be taken, so
+        // this is its body with `take_bal` in between (Amsterdam headers commit to the BAL hash).
+        let mut block_executor = block_executor;
+        let result = profile_report!(BLOCK_EXECUTION, { block_executor.execute_one(&block) })?;
+        let block_access_list_hash =
+            block_executor.take_bal().map(|bal| alloy_eip7928::compute_block_access_list_hash(&bal));
+        let execution_output = reth_execution_types::BlockExecutionOutput {
+            state: block_executor.into_state().take_bundle(),
+            result,
+        };
 
         // Validate the block post execution.
         profile_report!(VALIDATE_EXECUTION, {
@@ -108,6 +116,7 @@ where
                 &block,
                 self.chain_spec.clone(),
                 &execution_output,
+                block_access_list_hash,
             )
         })?;
 
@@ -231,6 +240,15 @@ where
             BlockExecutor::Basic(basic_block_executor) => basic_block_executor.execute_one(block),
             BlockExecutor::OpcodeTracking(op_codes_tracking_block_executor) => {
                 op_codes_tracking_block_executor.execute_one(block)
+            }
+        }
+    }
+
+    fn take_bal(&mut self) -> Option<alloy_eip7928::BlockAccessList> {
+        match self {
+            BlockExecutor::Basic(basic_block_executor) => basic_block_executor.take_bal(),
+            BlockExecutor::OpcodeTracking(op_codes_tracking_block_executor) => {
+                op_codes_tracking_block_executor.take_bal()
             }
         }
     }

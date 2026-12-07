@@ -1,9 +1,13 @@
 use alloy_evm::Database;
 use reth_errors::BlockExecutionError;
-use reth_evm::{block::BlockExecutor, execute::Executor, ConfigureEvm, OnStateHook};
+use reth_evm::{block::BlockExecutor, execute::Executor, ConfigureEvm, Evm, OnStateHook};
 use reth_execution_types::BlockExecutionResult;
 use reth_primitives_traits::{NodePrimitives, RecoveredBlock};
-use revm::database::{states::bundle_state::BundleRetention, State};
+use alloy_consensus::BlockHeader;
+use revm::{
+    database::{states::bundle_state::BundleRetention, State},
+    state::bal::Bal,
+};
 
 use crate::custom::OpCodeTrackingInspector;
 
@@ -38,6 +42,10 @@ where
         block: &RecoveredBlock<<Self::Primitives as NodePrimitives>::Block>,
     ) -> Result<BlockExecutionResult<<Self::Primitives as NodePrimitives>::Receipt>, Self::Error>
     {
+        // As reth's `BasicBlockExecutor`: build the block access list when the header commits to one.
+        let has_bal = block.header().block_access_list_hash().is_some();
+        self.db.bal_state.bal_builder = has_bal.then(Bal::new);
+
         let evm_env =
             self.evm_config.evm_env(block.header()).map_err(BlockExecutionError::other)?;
         let evm = self.evm_config.evm_with_env_and_inspector(
@@ -49,8 +57,14 @@ where
         let mut strategy = self.evm_config.create_executor(evm, ctx);
 
         strategy.apply_pre_execution_changes()?;
+        if has_bal {
+            strategy.evm_mut().db_mut().bump_bal_index();
+        }
         for tx in block.transactions_recovered() {
             strategy.execute_transaction(tx)?;
+            if has_bal {
+                strategy.evm_mut().db_mut().bump_bal_index();
+            }
         }
         let result = strategy.apply_post_execution_changes()?;
 
@@ -67,21 +81,19 @@ where
     where
         H: OnStateHook + 'static,
     {
+        // reth 2.7 moved the state hook from the block executor onto the `State` database.
         let mut strategy = self
             .evm_config
             .executor_for_block(&mut self.db, block)
-            .map_err(BlockExecutionError::other)?
-            .with_state_hook(Some(Box::new(state_hook)));
+            .map_err(BlockExecutionError::other)?;
+        strategy.evm_mut().db_mut().set_state_hook(Some(Box::new(state_hook)));
 
-        strategy.apply_pre_execution_changes()?;
-        for tx in block.transactions_recovered() {
-            strategy.execute_transaction(tx)?;
-        }
-        let result = strategy.apply_post_execution_changes()?;
+        let result = strategy.execute_block(block.transactions_recovered());
 
+        self.db.set_state_hook(None);
         self.db.merge_transitions(BundleRetention::Reverts);
 
-        Ok(result)
+        result
     }
 
     fn into_state(self) -> State<DB> {
@@ -90,5 +102,9 @@ where
 
     fn size_hint(&self) -> usize {
         self.db.bundle_state.size_hint()
+    }
+
+    fn take_bal(&mut self) -> Option<alloy_eip7928::BlockAccessList> {
+        self.db.take_built_alloy_bal()
     }
 }

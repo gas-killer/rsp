@@ -50,6 +50,7 @@ alloy-consensus.workspace = true
 alloy-network.workspace = true
 alloy-rpc-types.workspace = true
 alloy-rlp.workspace = true
+alloy-eip7928.workspace = true
 
 [features]
 default = ["sha3-keccak"]
